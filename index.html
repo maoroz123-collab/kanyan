@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>הקניין של הבית</title>
+<style>
+  body{font-family:system-ui,Arial,sans-serif;margin:0;padding:14px 14px 60px;background:#f4f5f7;color:#1c1c1e}
+  button{font:inherit;border:0;border-radius:14px;padding:10px 14px;background:#e4e6ea;color:#1c1c1e}
+  #mic{width:100%;font-size:24px;padding:28px;background:#0a7d4f;color:#fff}
+  #mic.on{background:#c62828}
+  #reply{margin:10px 4px;min-height:24px;font-size:17px}
+  h3{margin:18px 4px 6px;font-size:15px;color:#666}
+  .row{display:flex;gap:8px;align-items:center;background:#fff;border-radius:12px;margin-bottom:6px;padding:4px 8px}
+  .name{flex:1;font-size:20px;padding:12px 4px}
+  .done .name{text-decoration:line-through;color:#999}
+</style>
+</head>
+<body>
+<button id="mic">🎤 לחץ ודבר</button>
+<div id="reply"></div>
+<div id="list"></div>
+<script>
+function $(id){return document.getElementById(id)}
+function store(k,v){try{if(v!==undefined)localStorage.setItem(k,v);return localStorage.getItem(k)}catch(e){return null}}
+
+// חיבור חד-פעמי: מהקישור (#u=...&t=...) או משאלה בפעם הראשונה
+var hash=new URLSearchParams(location.hash.slice(1));
+var URL_=hash.get('u')||store('u'), TOKEN=hash.get('t')||store('t');
+if(!URL_)URL_=(prompt('הדבק את כתובת ה-Web App (מסתיימת ב-exec)')||'').trim();
+if(!TOKEN)TOKEN=(prompt('הסיסמה של הרשימה')||'').trim();
+if(URL_)store('u',URL_); if(TOKEN)store('t',TOKEN);
+
+var rec=null, starting=false, busy=0;
+
+function api(body){
+  body.token=TOKEN; busy++;
+  return fetch(URL_,{method:'POST',body:JSON.stringify(body)})
+    .then(function(r){return r.json()})
+    .then(function(s){ if(s.error)throw new Error(s.error); busy--; if(!busy)render(s); return s },
+          function(e){busy--;throw e})
+    .catch(function(e){$('reply').textContent='שגיאה: '+e.message; throw e});
+}
+
+function render(s){
+  var list=$('list'), groups={}, done=[];
+  list.textContent='';
+  function add(tag,text,parent){var e=document.createElement(tag);e.textContent=text;(parent||list).appendChild(e);return e}
+  function row(i){
+    var r=add('div',''); r.className='row'+(i.done?' done':'');
+    var n=add('div',i.name+(i.qty>1?'  ×'+i.qty:''),r); n.className='name';
+    n.onclick=function(){r.classList.toggle('done');api({action:'toggle',id:i.id,done:!i.done})};
+    add('button','✕',r).onclick=function(){api({action:'remove',id:i.id})};
+  }
+  s.items.forEach(function(i){ if(i.done)return done.push(i); var c=s.cats[i.name]||'שונות'; (groups[c]=groups[c]||[]).push(i) });
+  Object.keys(groups).forEach(function(c){add('h3',c);groups[c].forEach(row)});
+  if(done.length){add('h3','בעגלה');done.forEach(row);add('button','סיום קנייה').onclick=function(){api({action:'clear'})}}
+  if(!s.items.length)add('h3','הרשימה ריקה');
+}
+
+function start(){
+  if(rec||starting)return;
+  starting=true;
+  navigator.mediaDevices.getUserMedia({audio:true}).then(function(stream){
+    var chunks=[]; rec=new MediaRecorder(stream);
+    rec.ondataavailable=function(e){chunks.push(e.data)};
+    rec.onstop=function(){
+      stream.getTracks().forEach(function(t){t.stop()});
+      var mime=(rec.mimeType||'audio/webm').split(';')[0]; rec=null;
+      var fr=new FileReader();
+      fr.onload=function(){
+        $('reply').textContent='מקשיב ומוסיף...';
+        api({action:'audio',mime:mime,data:fr.result.split(',')[1]}).then(function(s){$('reply').textContent=s.reply},function(){});
+      };
+      fr.readAsDataURL(new Blob(chunks,{type:mime}));
+    };
+    rec.start(); starting=false;
+    $('mic').className='on'; $('mic').textContent='⏹ סיימתי, שלח';
+  }).catch(function(){starting=false;$('reply').textContent='אין גישה למיקרופון. צריך לאשר בדפדפן.'});
+}
+
+$('mic').onclick=function(){
+  if(!rec)return start();
+  $('mic').className=''; $('mic').textContent='🎤 לחץ ודבר'; rec.stop();
+};
+
+function refresh(){ if(!busy&&!rec&&!document.hidden)api({action:'state'}).catch(function(){}) }
+refresh(); setInterval(refresh,15000);
+if(new URLSearchParams(location.search).has('rec'))start();
+</script>
+</body>
+</html>
